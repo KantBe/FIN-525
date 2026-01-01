@@ -1,0 +1,118 @@
+import polars as pl
+from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+# -------------------------------------------------
+# parameters
+# -------------------------------------------------
+BIN_MINUTES = 5
+BIN_DAYS = BIN_MINUTES / (24 * 60)
+
+TOPDIR = Path(__file__).resolve().parent
+BBO_DIR = TOPDIR / "bbo"
+OUT_DIR = TOPDIR / "results"
+
+ASSETS = [
+    "HSBA.L", "BARC.L", "LLOY.L", "BP.L", "RIO.L", "ULVR.L", "GSK.L", "AZN.L",
+    "SAN.MC", "BBVA.MC", "IBE.MC", "ITX.MC", "REP.MC", "ACS.MC", "ANA.MC", "TEF.MC",
+    "ENI.MI", "ISP.MI",
+    "MRK.DE", "ASML.AS", "KPN.AS",
+    "ABI.BR", "SOLB.BR", "UCB.BR",
+    "VIV.PA"
+]
+
+# -------------------------------------------------
+# core processing function (single file)
+# -------------------------------------------------
+def process_bbo_file(infile: Path, outfile: Path):
+    df = pl.read_parquet(infile)
+
+    df = (
+        df
+        .filter(
+            (pl.col("bid-price").cast(pl.Utf8, strict=False) != "()") &
+            (pl.col("ask-price").cast(pl.Utf8, strict=False) != "()")
+        )
+        .with_columns([
+            pl.col("xltime").cast(pl.Float64).alias("xltime"),
+            pl.col("bid-price").cast(pl.Float64, strict=False).alias("bid"),
+            pl.col("ask-price").cast(pl.Float64, strict=False).alias("ask"),
+        ])
+        .filter(pl.col("bid").is_not_null() & pl.col("ask").is_not_null())
+        .with_columns(((pl.col("bid") + pl.col("ask")) / 2).alias("mid"))
+        .select(["xltime", "bid", "ask", "mid"])
+        .filter(
+            pl.col("mid").is_finite() &
+            (pl.col("mid") > 0) &
+            pl.col("xltime").is_finite()
+        )
+    )
+
+    df_5m = (
+        df.with_columns(
+            (pl.col("xltime") / BIN_DAYS).floor().mul(BIN_DAYS).alias("xltime_5m")
+        )
+        .group_by("xltime_5m")
+        .agg([
+            pl.col("bid").last().alias("bid"),
+            pl.col("ask").last().alias("ask"),
+            pl.col("mid").last().alias("mid")
+            ])
+        .with_columns(((pl.col("ask") - pl.col("bid")) / (2 * pl.col("mid"))).alias("halfspread"))
+        .sort("xltime_5m")
+        .with_columns(pl.col("mid").log().diff().alias("ret"))
+        .drop_nulls()
+        .select(["xltime_5m", "ret", "halfspread"])
+    )
+
+    outfile.parent.mkdir(parents=True, exist_ok=True)
+    df_5m.write_parquet(outfile)
+
+# -------------------------------------------------
+# per-asset worker (coarse granularity)
+# -------------------------------------------------
+def process_asset(asset: str) -> tuple[str, int, int]:
+    in_dir = BBO_DIR / asset
+    out_dir = OUT_DIR / asset
+
+    if not in_dir.exists():
+        return (asset, 0, 0)
+
+    files = sorted(in_dir.glob("*.parquet"))
+    if not files:
+        return (asset, 0, 0)
+
+    done, skipped = 0, 0
+
+    for f in files:
+        out_file = out_dir / f.name.replace("-bbo", "-5m-ret")
+        if out_file.exists():
+            skipped += 1
+            continue
+
+        process_bbo_file(f, out_file)
+        done += 1
+
+    return (asset, done, skipped)
+
+# -------------------------------------------------
+# main (threads, one job per asset)
+# -------------------------------------------------
+if __name__ == "__main__":
+    max_workers = min(12, len(ASSETS))  # threads are fine here; disk is likely the limit
+    print(f"[INFO] Using {max_workers} threads (one task per asset)")
+
+    failures = 0
+    with ThreadPoolExecutor(max_workers=max_workers) as ex:
+        futures = {ex.submit(process_asset, a): a for a in ASSETS}
+
+        for fut in as_completed(futures):
+            asset = futures[fut]
+            try:
+                asset, done, skipped = fut.result()
+                print(f"[OK] {asset}: processed {done}, skipped {skipped}")
+            except Exception as e:
+                failures += 1
+                print(f"[ERR] {asset}: {e!r}")
+
+    print(f"Done. Failures: {failures}")
