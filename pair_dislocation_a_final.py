@@ -1,26 +1,3 @@
-"""
-pair_dislocation_a_final.py (final, validated + OOS + event study)
-
-Purpose
-- Quantify intraday co-movement instability (rolling correlation breakdowns) and differences in stress vs calm regimes.
-- Backtest a simple cross-asset mean-reversion rule that is explicitly gated by correlation breakdown episodes.
-- Produce interpretable outputs: (group-sorted) heatmaps, per-pair performance diagnostics, train/test (OOS), and event windows.
-
-Dataset coverage (intersection across assets): 2009-05-07 .. 2016-12-30
-Recommended OOS split chosen for your story:
-- TRAIN_END_DATE = 2014-09-14
-  Train contains Eurozone 2011; Test contains Oil 2014–2015 (mostly) and Brexit 2016.
-
-Notes / updates in this version
-- FIX: Transaction costs are forced non-negative by taking abs(halfspread) everywhere it is used
-  (load step, thresholding, liquidity filter, and cost computation). This prevents negative cost_total.
-- FIX: OOS hygiene: halfspread liquidity threshold for TRAIN/TEST (and event study) is computed on TRAIN only
-  to avoid leakage from TEST/event periods. Full-sample outputs still use the full-sample threshold.
-- Polars dependency safety: never references columns created in the same with_columns call.
-- Uses halfspread-based costs (as in your pipeline).
-- Uses breakdown gating: entries only allowed when corr_z <= -Z_BREAK.
-"""
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -35,18 +12,12 @@ from matplotlib.colors import LinearSegmentedColormap
 from datetime import datetime, date, timedelta
 
 
-# -----------------------------
-# paths
-# -----------------------------
 TOPDIR = Path(__file__).resolve().parent
 RES_DIR = TOPDIR / "results"
 OUTDIR = TOPDIR / "outputs"
 OUTDIR.mkdir(exist_ok=True)
 
 
-# -----------------------------
-# universe
-# -----------------------------
 ASSETS = [
     "HSBA.L", "BARC.L", "LLOY.L", "BP.L", "RIO.L", "ULVR.L", "GSK.L", "AZN.L",
     "SAN.MC", "BBVA.MC", "IBE.MC", "ITX.MC", "REP.MC", "ACS.MC", "ANA.MC", "TEF.MC",
@@ -82,9 +53,6 @@ def reorder_assets_by_group(assets: List[str]) -> List[str]:
     return sorted(assets, key=lambda a: (asset_group(a), a))
 
 
-# -----------------------------
-# time / Excel serial helpers
-# -----------------------------
 EXCEL_EPOCH = date(1899, 12, 30)  # Excel 1900 system epoch
 
 
@@ -97,9 +65,6 @@ def xlday_to_iso(xlday: int) -> str:
     return (EXCEL_EPOCH + timedelta(days=int(xlday))).isoformat()
 
 
-# -----------------------------
-# regime / stress definition
-# -----------------------------
 STRESS_Q = 0.90  # top 10% daily realized vol days are stress
 
 USE_INTRADAY_STRESS = False
@@ -107,17 +72,13 @@ INTRADAY_STRESS_WIN = 80
 INTRADAY_STRESS_Q = 0.90
 
 
-# -----------------------------
 # breakdown definition
-# -----------------------------
 WIN_CORR = 80
 WIN_CORR_STAT = 160
 Z_BREAK = 2.0
 
 
-# -----------------------------
 # spread / strategy definition
-# -----------------------------
 USE_LOGPRICE_SPREAD = True  # classic pairs signal on pseudo log-prices
 
 WIN_BETA = 80
@@ -151,16 +112,12 @@ USE_SPREADVOL_FILTER = False
 SPREADVOL_MAX_PCTL = 0.995
 
 
-# -----------------------------
 # numerical stability
-# -----------------------------
 EPS_VAR = 1e-12
 EPS_STD = 1e-12
 
 
-# -----------------------------
 # evaluation settings
-# -----------------------------
 RUN_HEATMAP_ALL = True
 RUN_HEATMAP_FILTERED = True
 RUN_BREAKDOWN = True
@@ -192,9 +149,7 @@ PARAM_GRID = {
 }
 
 
-# -----------------------------
 # sharpe proxy scaling
-# -----------------------------
 BARS_PER_DAY = 78
 TRADING_DAYS = 252
 SHARPE_ANNUAL_FACTOR = float(np.sqrt(BARS_PER_DAY * TRADING_DAYS))
@@ -204,9 +159,7 @@ def warmup_bars_required() -> int:
     return int(max(WIN_BETA, WIN_Z, WIN_CORR, WIN_CORR_STAT, VOL_WIN) + 5)
 
 
-# -----------------------------
 # helper functions
-# -----------------------------
 def iter_grid(grid: Dict[str, List]) -> List[Dict]:
     keys = list(grid.keys())
     return [dict(zip(keys, values)) for values in product(*[grid[k] for k in keys])]
@@ -360,9 +313,7 @@ def slice_by_day_range_with_warmup(Rwide: pl.DataFrame, start_day: int, end_day:
     return Rwide.filter((pl.col("day") >= pl.lit(start_day_warm)) & (pl.col("day") <= pl.lit(end_day)))
 
 
-# -----------------------------
 # breakdown stats
-# -----------------------------
 def pair_breakdown_stats(Rwide: pl.DataFrame, ax: str, ay: str) -> Dict[str, float]:
     df = (
         Rwide.select([
@@ -472,7 +423,6 @@ def pair_backtest(
     beta_expr = _rolling_beta(x, y, win_beta)
     spread_expr = (x - beta_expr * y).alias("spread")
 
-    # FIX: force hsx/hsy non-negative before any filtering / cost computations
     df = (
         Rwide.select([
             "is_stress",
@@ -746,9 +696,7 @@ def pair_backtest(
     )
 
 
-# -----------------------------
 # reporting DF per pair
-# -----------------------------
 def compute_pair_perf_df(
     Rwide: pl.DataFrame,
     pairs: List[Tuple[str, str]],
@@ -887,9 +835,7 @@ def plot_scatter(perf_df: pl.DataFrame, xcol: str, ycol: str, title: str, filena
     plt.close()
 
 
-# -----------------------------
 # sweep + best param selection
-# -----------------------------
 def compute_sweep_df(
     Rwide: pl.DataFrame,
     pairs: List[Tuple[str, str]],
@@ -961,9 +907,7 @@ def select_best_params(sweep_df: pl.DataFrame, metric: str = "pnl_total") -> Dic
     return out
 
 
-# -----------------------------
 # main
-# -----------------------------
 if __name__ == "__main__":
     # 1) reorder assets for block-diagonal readability
     ASSETS_ORDERED = reorder_assets_by_group(ASSETS)
