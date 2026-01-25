@@ -22,4 +22,4 @@ FIN-525/
         └── ...
 
 The code can be run in (i) full with `python3 run_all_codes.py` or in (ii) demo mode with `python3 run_all_codes.py --demo`.
-The demo code will only process demo files from June 2016.
+The demo code will only process demo files from the 1st to 3rd June 2016.

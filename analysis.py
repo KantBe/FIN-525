@@ -2,7 +2,7 @@ import polars as pl
 from pathlib import Path
 
 TOPDIR = Path(__file__).resolve().parent
-RES_DIR = TOPDIR / "results"
+RES_DIR = TOPDIR / "results-5m"
 
 ASSETS = [
     "HSBA.L", "BARC.L", "LLOY.L", "BP.L", "RIO.L", "ULVR.L", "GSK.L", "AZN.L",
@@ -25,9 +25,9 @@ def load_asset_returns(asset: str) -> pl.DataFrame:
 
     # ensure unique timestamps (some days may overlap if files are weird)
     df = (
-        df.group_by("xltime_5m")
+        df.group_by("xltime")
           .agg(pl.col("ret").last().alias(asset))
-          .sort("xltime_5m")
+          .sort("xltime")
     )
     return df
 
@@ -41,7 +41,7 @@ for a in ASSETS:
 # ----------------------------
 R = rets[0]
 for df in rets[1:]:
-    R = R.join(df, on="xltime_5m", how="inner")
+    R = R.join(df, on="xltime", how="inner")
 
 print("[INFO] Wide matrix shape:", R.shape)
 print(R.head())
@@ -50,7 +50,7 @@ print(R.head())
 # 3) Build a simple "market" proxy + daily realized vol (stress indicator)
 # ----------------------------
 # market proxy = equal-weight average return across assets at each 5-min timestamp
-asset_cols = [c for c in R.columns if c != "xltime_5m"]
+asset_cols = [c for c in R.columns if c != "xltime"]
 
 R = R.with_columns(
     pl.mean_horizontal([pl.col(c) for c in asset_cols]).alias("mkt_ret")
@@ -58,7 +58,7 @@ R = R.with_columns(
 
 # day index in xltime units (integer day number)
 R = R.with_columns(
-    pl.col("xltime_5m").floor().cast(pl.Int64).alias("day")
+    pl.col("xltime").floor().cast(pl.Int64).alias("day")
 )
 
 # daily realized volatility: sqrt(sum r^2)

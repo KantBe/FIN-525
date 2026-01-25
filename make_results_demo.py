@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 # -------------------------------------------------
 TIMEFRAMES_MIN = [5]  # minutes
 
-DEMO_PREFIX = "2016-06-"  # keep only files whose name starts with this
+DEMO_DATES = {"2016-06-01", "2016-06-02", "2016-06-03"}  # keep only files whose name starts with this
 
 TOPDIR = Path(__file__).resolve().parent
 BBO_DIR = TOPDIR / "bbo"
@@ -90,7 +90,10 @@ def process_asset_demo(asset: str) -> tuple[str, int, int]:
 
     # Only June 2016 files: bbo/{asset}/2016-06-XX-{asset}-bbo.parquet
     files_all = sorted(in_dir.glob("*.parquet"))
-    files = [f for f in files_all if f.name.startswith(DEMO_PREFIX)]
+    files = [
+        f for f in files_all
+        if f.name[:10] in DEMO_DATES
+    ]
     if not files:
         return (asset, 0, 0)
 
@@ -117,7 +120,7 @@ def process_asset_demo(asset: str) -> tuple[str, int, int]:
 # -------------------------------------------------
 if __name__ == "__main__":
     print(f"[DEMO] Timeframes (min): {TIMEFRAMES_MIN}")
-    print(f"[DEMO] Month filter prefix: {DEMO_PREFIX}")
+    print(f"[DEMO] Month filter prefix: {DEMO_DATES}")
 
     delete_results_outputs_dirs()
 
