@@ -7,8 +7,8 @@ from pathlib import Path
 # paths
 # -----------------------------
 TOPDIR = Path(__file__).resolve().parent
-RES_DIR = TOPDIR / "results"
-OUTDIR = TOPDIR / "outputs"
+RES_DIR = TOPDIR / "results-5m"
+OUTDIR = TOPDIR / "outputs-5m-simple"
 OUTDIR.mkdir(exist_ok=True)
 
 # -----------------------------
@@ -51,13 +51,13 @@ def load_asset_series(asset: str) -> pl.DataFrame:
 
     # keep last value if duplicates
     df = (
-        df.group_by("xltime_5m")
+        df.group_by("xltime")
           .agg([
               pl.col("ret").last().alias("ret"),
               pl.col("halfspread").last().alias("halfspread"),
           ])
-          .sort("xltime_5m")
-          .with_columns(pl.col("xltime_5m").floor().cast(pl.Int64).alias("day"))
+          .sort("xltime")
+          .with_columns(pl.col("xltime").floor().cast(pl.Int64).alias("day"))
     )
     return df
 
