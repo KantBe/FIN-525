@@ -4,13 +4,11 @@ import numpy as np
 import matplotlib.pyplot as plt
 from pathlib import Path
 from matplotlib.colors import LinearSegmentedColormap
+import re
 
 # -----------------------------
 # parameters
 # -----------------------------
-TIMEFRAMES_MIN = [1, 5, 30, 60]  # minutes
-TIMEFRAMES_MIN = sorted(set(TIMEFRAMES_MIN))
-
 TIME_COL = "xltime"  # bar timestamp column produced by the resampler
 
 # -----------------------------
@@ -47,6 +45,27 @@ SPREAD_MULT = 1.0  # try 1.0 and 2.0 for robustness
 # -----------------------------
 # helpers
 # -----------------------------
+def discover_results_dirs(topdir: Path) -> list[tuple[float, str, Path]]:
+    """
+    Returns list of (minutes_as_float, label, res_dir) for every results-*m dir.
+    Example: results-5m -> (5.0, "5m", Path(.../results-5m))
+    """
+    out = []
+    rx = re.compile(r"^results-(\d+(?:\.\d+)?)m$")
+
+    for p in topdir.iterdir():
+        if not p.is_dir():
+            continue
+        m = rx.match(p.name)
+        if not m:
+            continue
+        minutes = float(m.group(1))
+        label = f"{m.group(1)}m"  # preserves "0.5m" if it exists
+        out.append((minutes, label, p))
+
+    out.sort(key=lambda t: t[0])
+    return out
+
 def load_asset_data(asset: str, res_dir: Path) -> pl.DataFrame:
     files = sorted((res_dir / asset).glob("*.parquet"))
     if not files:
@@ -190,16 +209,15 @@ def pair_pnl_variantA_halfspread(Rwide: pl.DataFrame, ax: str, ay: str) -> float
     return float(total_pnl)
 
 
-def run_for_timeframe(bin_minutes: int):
-    res_dir = TOPDIR / f"results-{bin_minutes}m"
+def run_for_results_dir(label: str, res_dir: Path):
     if not res_dir.exists():
-        print(f"[WARN] Missing {res_dir}. Skipping {bin_minutes}m.")
+        print(f"[WARN] Missing {res_dir}. Skipping.")
         return
 
-    outdir = TOPDIR / f"outputs-{bin_minutes}m"
+    outdir = TOPDIR / f"outputs-{label}"
     outdir.mkdir(exist_ok=True)
 
-    print(f"\n[INFO] === Timeframe: {bin_minutes}m ===")
+    print(f"\n[INFO] === Timeframe: {label} ===")
     print(f"[INFO] Reading from: {res_dir}")
     print(f"[INFO] Writing to : {outdir}")
 
@@ -216,20 +234,17 @@ def run_for_timeframe(bin_minutes: int):
             M[j, i] = pnl
             print(f"[OK] {ax} vs {ay}: pnl={pnl:.6f}")
 
-    # save matrix
     np.save(outdir / f"pair_pnl_matrix_spreadmult_{SPREAD_MULT}.npy", M)
 
-    # custom colormap
     cmap = LinearSegmentedColormap.from_list(
         "balanced_gyr",
         ["#d7301f", "#ffd92f", "#2ca25f"]
     )
 
-    # heatmap
     plt.figure(figsize=(12, 10))
     im = plt.imshow(M, aspect="equal", cmap=cmap)
     plt.colorbar(im, fraction=0.046, pad=0.04)
-    plt.title(f"Pair strategy total PnL heatmap ({bin_minutes}m, SPREAD_MULT={SPREAD_MULT})")
+    plt.title(f"Pair strategy total PnL heatmap ({label}, SPREAD_MULT={SPREAD_MULT})")
 
     plt.xticks(range(n), ASSETS, rotation=90, fontsize=7)
     plt.yticks(range(n), ASSETS, fontsize=7)
@@ -237,7 +252,7 @@ def run_for_timeframe(bin_minutes: int):
     plt.tight_layout()
     plt.savefig(outdir / f"pair_pnl_heatmap_spreadmult_{SPREAD_MULT}.png", dpi=200)
     plt.show()
-    
+
     dfM = pd.DataFrame(M, index=ASSETS, columns=ASSETS)
     dfM.to_csv(outdir / f"pair_pnl_matrix_spreadmult_{SPREAD_MULT}.csv", float_format="%.10f")
 
@@ -248,6 +263,14 @@ def run_for_timeframe(bin_minutes: int):
 # main: loop timeframes
 # -----------------------------
 if __name__ == "__main__":
-    print(f"[INFO] Timeframes (min): {TIMEFRAMES_MIN}")
-    for tf in TIMEFRAMES_MIN:
-        run_for_timeframe(tf)
+    found = discover_results_dirs(TOPDIR)
+    if not found:
+        print("[WARN] No results-*m directories found. Nothing to do.")
+        raise SystemExit(0)
+
+    print("[INFO] Found result directories:")
+    for minutes, label, res_dir in found:
+        print(f"  - {res_dir.name} -> outputs-{label}")
+
+    for _, label, res_dir in found:
+        run_for_results_dir(label, res_dir)
