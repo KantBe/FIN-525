@@ -5,12 +5,11 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 # -------------------------------------------------
 # parameters
 # -------------------------------------------------
-BIN_MINUTES = 5
-BIN_DAYS = BIN_MINUTES / (24 * 60)
+TIMEFRAMES_MIN = [1, 5, 30, 60]  # minutes
+TIMEFRAMES_MIN = sorted(set(TIMEFRAMES_MIN))
 
 TOPDIR = Path(__file__).resolve().parent
 BBO_DIR = TOPDIR / "bbo"
-OUT_DIR = TOPDIR / "results"
 
 ASSETS = [
     "HSBA.L", "BARC.L", "LLOY.L", "BP.L", "RIO.L", "ULVR.L", "GSK.L", "AZN.L",
@@ -22,9 +21,11 @@ ASSETS = [
 ]
 
 # -------------------------------------------------
-# core processing function (single file)
+# core processing function (single file, one timeframe)
 # -------------------------------------------------
-def process_bbo_file(infile: Path, outfile: Path):
+def process_bbo_file(infile: Path, outfile: Path, bin_minutes: int):
+    bin_days = bin_minutes / (24 * 60)
+
     df = pl.read_parquet(infile)
 
     df = (
@@ -48,32 +49,31 @@ def process_bbo_file(infile: Path, outfile: Path):
         )
     )
 
-    df_5m = (
+    df_binned = (
         df.with_columns(
-            (pl.col("xltime") / BIN_DAYS).floor().mul(BIN_DAYS).alias("xltime_5m")
+            (pl.col("xltime") / bin_days).floor().mul(bin_days).alias("xltime")
         )
-        .group_by("xltime_5m")
+        .group_by("xltime")
         .agg([
             pl.col("bid").last().alias("bid"),
             pl.col("ask").last().alias("ask"),
-            pl.col("mid").last().alias("mid")
-            ])
+            pl.col("mid").last().alias("mid"),
+        ])
         .with_columns(((pl.col("ask") - pl.col("bid")) / (2 * pl.col("mid"))).alias("halfspread"))
-        .sort("xltime_5m")
+        .sort("xltime")
         .with_columns(pl.col("mid").log().diff().alias("ret"))
         .drop_nulls()
-        .select(["xltime_5m", "ret", "halfspread"])
+        .select(["xltime", "ret", "halfspread"])
     )
 
     outfile.parent.mkdir(parents=True, exist_ok=True)
-    df_5m.write_parquet(outfile)
+    df_binned.write_parquet(outfile)
 
 # -------------------------------------------------
 # per-asset worker (coarse granularity)
 # -------------------------------------------------
 def process_asset(asset: str) -> tuple[str, int, int]:
     in_dir = BBO_DIR / asset
-    out_dir = OUT_DIR / asset
 
     if not in_dir.exists():
         return (asset, 0, 0)
@@ -84,14 +84,21 @@ def process_asset(asset: str) -> tuple[str, int, int]:
 
     done, skipped = 0, 0
 
-    for f in files:
-        out_file = out_dir / f.name.replace("-bbo", "-5m-ret")
-        if out_file.exists():
-            skipped += 1
-            continue
+    for bin_minutes in TIMEFRAMES_MIN:
+        out_base = TOPDIR / f"results-{bin_minutes}m"
+        out_dir = out_base / asset
 
-        process_bbo_file(f, out_file)
-        done += 1
+        for f in files:
+            # remove timeframe suffix from filename:
+            # e.g. something-bbo.parquet -> something-ret.parquet
+            out_file = out_dir / f.name.replace("-bbo", "-ret")
+
+            if out_file.exists():
+                skipped += 1
+                continue
+
+            process_bbo_file(f, out_file, bin_minutes=bin_minutes)
+            done += 1
 
     return (asset, done, skipped)
 
@@ -100,6 +107,7 @@ def process_asset(asset: str) -> tuple[str, int, int]:
 # -------------------------------------------------
 if __name__ == "__main__":
     max_workers = min(12, len(ASSETS))  # threads are fine here; disk is likely the limit
+    print(f"[INFO] Timeframes (min): {TIMEFRAMES_MIN}")
     print(f"[INFO] Using {max_workers} threads (one task per asset)")
 
     failures = 0

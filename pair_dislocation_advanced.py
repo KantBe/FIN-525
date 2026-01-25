@@ -13,8 +13,8 @@ from datetime import datetime, date, timedelta
 
 
 TOPDIR = Path(__file__).resolve().parent
-RES_DIR = TOPDIR / "results"
-OUTDIR = TOPDIR / "outputs"
+RES_DIR = TOPDIR / "results-5m"
+OUTDIR = TOPDIR / "outputs-5m-advanced"
 OUTDIR.mkdir(exist_ok=True)
 
 
@@ -195,12 +195,12 @@ def load_asset_data(asset: str) -> pl.DataFrame:
     df = pl.concat([pl.read_parquet(f) for f in files], how="vertical")
     # FIX: force halfspread non-negative at ingest
     df = (
-        df.group_by("xltime_5m")
+        df.group_by("xltime")
           .agg([
               pl.col("ret").last().alias(asset),
               pl.col("halfspread").last().abs().alias(f"hs_{asset}"),
           ])
-          .sort("xltime_5m")
+          .sort("xltime")
     )
     return df
 
@@ -216,11 +216,11 @@ def build_wide_table(assets: List[str]) -> pl.DataFrame:
 
     R = dfs[0]
     for df in dfs[1:]:
-        R = R.join(df, on="xltime_5m", how="inner")
+        R = R.join(df, on="xltime", how="inner")
 
     R = (
-        R.sort("xltime_5m")
-         .with_columns(pl.col("xltime_5m").floor().cast(pl.Int64).alias("day"))
+        R.sort("xltime")
+         .with_columns(pl.col("xltime").floor().cast(pl.Int64).alias("day"))
     )
     print("[INFO] Wide table shape:", R.shape)
     return R
@@ -233,7 +233,7 @@ def add_stress_labels(Rwide: pl.DataFrame, assets: List[str]) -> Tuple[pl.DataFr
 
     Rwide = Rwide.with_columns(
         pl.mean_horizontal([pl.col(c) for c in asset_cols]).alias("mkt_ret"),
-        pl.col("xltime_5m").floor().cast(pl.Int64).alias("day"),
+        pl.col("xltime").floor().cast(pl.Int64).alias("day"),
     )
 
     daily = (
